@@ -1,0 +1,5 @@
+Release trigger: v1.0.0
+Date: 2026-04-05
+
+This file triggers GitHub Actions to build and publish Release v1.0.0.
+Safe to delete after the release is created.
