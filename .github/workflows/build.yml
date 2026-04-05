@@ -15,27 +15,39 @@ jobs:
       contents: write
 
     steps:
+      # ── 1. Source ──────────────────────────────────────────────────
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      # ── 2. Java ────────────────────────────────────────────────────
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
 
-      # Installs Gradle 8.4 directly — no gradle-wrapper.jar needed
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: '8.4'
+      # ── 3. Gradle (direct download, no cache action) ───────────────
+      - name: Install Gradle 8.4
+        run: |
+          wget -q "https://services.gradle.org/distributions/gradle-8.4-bin.zip" \
+               -O /tmp/gradle-8.4-bin.zip
+          sudo unzip -q /tmp/gradle-8.4-bin.zip -d /usr/local
+          echo "/usr/local/gradle-8.4/bin" >> $GITHUB_PATH
+          /usr/local/gradle-8.4/bin/gradle --version
 
+      # ── 4. Android SDK ─────────────────────────────────────────────
+      # Ubuntu runners ship with the Android command-line tools at
+      # $ANDROID_SDK_ROOT; we just need to install the right platform.
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          echo "y" | $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
 
-      # ── Determine build type ─────────────────────
+      # ── 5. Determine build type ────────────────────────────────────
       - name: Determine build type
         id: build_type
         run: |
@@ -45,8 +57,7 @@ jobs:
             echo "type=release" >> $GITHUB_OUTPUT
           fi
 
-      # ── Signing (Release only) ───────────────────
-      # secrets context is unavailable in if: — read it via env: instead
+      # ── 6. Signing (Release only, optional) ───────────────────────
       - name: Decode keystore
         if: steps.build_type.outputs.type == 'release'
         env:
@@ -56,21 +67,21 @@ jobs:
           KEY_PASS:     ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "Keystore secret found — setting up signed release build"
+            echo "Keystore found — using release signing"
             echo "$KEYSTORE_B64" | base64 --decode > release.jks
             printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
               "$(pwd)/release.jks" "$STORE_PASS" "$KEY_ALIAS" "$KEY_PASS" \
               > keystore.properties
           else
-            echo "No KEYSTORE_BASE64 secret — APK will be debug-signed (safe for testing)"
+            echo "No keystore — APK will be debug-signed"
           fi
 
-      # ── Debug build (PRs) ────────────────────────
+      # ── 7a. Debug build (PRs only) ─────────────────────────────────
       - name: Build Debug APK
         if: steps.build_type.outputs.type == 'debug'
         run: gradle assembleDebug --no-daemon
 
-      - name: Upload Debug artifact
+      - name: Upload Debug APK
         if: steps.build_type.outputs.type == 'debug'
         uses: actions/upload-artifact@v4
         with:
@@ -78,12 +89,12 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 7
 
-      # ── Release build (main / tags) ──────────────
+      # ── 7b. Release build ──────────────────────────────────────────
       - name: Build Release APK
         if: steps.build_type.outputs.type == 'release'
         run: gradle assembleRelease --no-daemon
 
-      # ── Resolve version tag ──────────────────────
+      # ── 8. Version tag ─────────────────────────────────────────────
       - name: Resolve version tag
         if: steps.build_type.outputs.type == 'release'
         id: ver
@@ -95,9 +106,9 @@ jobs:
             TAG="v${VER}"
           fi
           echo "tag=$TAG" >> $GITHUB_OUTPUT
-          echo "Resolved tag: $TAG"
+          echo "Version tag: $TAG"
 
-      # ── Stage APK ────────────────────────────────
+      # ── 9. Stage APK ───────────────────────────────────────────────
       - name: Stage APK
         if: steps.build_type.outputs.type == 'release'
         run: |
@@ -105,7 +116,7 @@ jobs:
           APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
           cp "$APK" "dist/Socket5Android-${{ steps.ver.outputs.tag }}.apk"
 
-      # ── Create Git tag (branch push only) ────────
+      # ── 10. Git tag (branch push only, not tag push) ───────────────
       - name: Create Git tag
         if: "steps.build_type.outputs.type == 'release' && !startsWith(github.ref, 'refs/tags/')"
         run: |
@@ -115,7 +126,7 @@ jobs:
           git tag -a "${{ steps.ver.outputs.tag }}" -m "Release ${{ steps.ver.outputs.tag }}"
           git push origin "${{ steps.ver.outputs.tag }}"
 
-      # ── Changelog ────────────────────────────────
+      # ── 11. Changelog ──────────────────────────────────────────────
       - name: Generate changelog
         if: steps.build_type.outputs.type == 'release'
         id: changelog
@@ -128,7 +139,7 @@ jobs:
           fi
           { echo 'body<<EOF'; echo "$LOG"; echo 'EOF'; } >> $GITHUB_OUTPUT
 
-      # ── Publish GitHub Release ────────────────────
+      # ── 12. GitHub Release ─────────────────────────────────────────
       - name: Create GitHub Release
         if: steps.build_type.outputs.type == 'release'
         uses: softprops/action-gh-release@v2
@@ -143,10 +154,10 @@ jobs:
 
             ---
 
-            ### 安装说明 / Installation
-            1. 下载下方 APK / Download the APK below
-            2. 开启「安装未知来源」/ Enable **Install unknown apps**
-            3. 安装并授予 VPN 权限 / Install and grant VPN permission
+            ### 安装说明
+            1. 下载下方 APK 文件
+            2. 设备开启「安装未知来源」
+            3. 安装并授予 VPN 权限（首次启动时会弹出）
           files: dist/Socket5Android-${{ steps.ver.outputs.tag }}.apk
           draft: false
           prerelease: ${{ contains(steps.ver.outputs.tag, '-') }}
