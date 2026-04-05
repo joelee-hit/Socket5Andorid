@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Socket5 Android</string>
+
+    <!-- VPN Status -->
+    <string name="status_connected">Connected</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_disconnecting">Disconnecting…</string>
+    <string name="status_disconnected">Disconnected</string>
+    <string name="status_error">Connection Error</string>
+    <string name="vpn_status">VPN Status</string>
+
+    <!-- Buttons -->
+    <string name="connect">Connect</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="connecting">Connecting…</string>
+    <string name="disconnecting">Disconnecting…</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+
+    <!-- Profiles -->
+    <string name="proxy_profiles">Proxy Profiles</string>
+    <string name="no_profiles">No proxy profiles.\nTap + to add one.</string>
+    <string name="add_profile">Add Profile</string>
+    <string name="edit_profile">Edit Profile</string>
+    <string name="delete_profile">Delete Profile</string>
+    <string name="delete_profile_confirm">Are you sure you want to delete \"%s\"?</string>
+    <string name="profile_saved">Profile saved</string>
+    <string name="profile_selected">Profile selected: %s</string>
+    <string name="active_profile">Active: %s</string>
+    <string name="no_profile_selected">Please select a proxy profile first</string>
+    <string name="profile_invalid">Profile configuration is invalid</string>
+
+    <!-- Profile form -->
+    <string name="profile_name">Name (optional)</string>
+    <string name="proxy_type">Proxy Type</string>
+    <string name="proxy_host">Host / IP</string>
+    <string name="proxy_port">Port</string>
+    <string name="authentication_optional">Authentication (optional)</string>
+    <string name="username">Username</string>
+    <string name="password">Password</string>
+    <string name="enable_udp">Enable UDP (SOCKS5)</string>
+    <string name="dns_remote">Resolve DNS remotely</string>
+
+    <!-- Settings -->
+    <string name="settings">Settings</string>
+    <string name="settings_saved">Settings saved</string>
+    <string name="dns_server">DNS Server</string>
+    <string name="bypass_lan">Bypass LAN</string>
+    <string name="bypass_lan_desc">Do not proxy local/private network traffic</string>
+
+    <!-- Import -->
+    <string name="import_config">Import Configuration</string>
+    <string name="import_openvpn">OpenVPN File (.ovpn)</string>
+    <string name="import_openvpn_desc">Import proxy settings from an OpenVPN config file (http-proxy / socks-proxy directives)</string>
+    <string name="pick_ovpn_file">Pick .ovpn file</string>
+    <string name="import_clash_url">Clash Subscription URL</string>
+    <string name="import_clash_url_desc">Fetch a Clash subscription and import socks5/http proxies</string>
+    <string name="clash_subscription_url">https://…/sub?token=…</string>
+    <string name="fetch_and_import">Fetch &amp; Import</string>
+    <string name="import_clash_file">Clash Config File</string>
+    <string name="import_clash_file_desc">Import from a local Clash YAML config file (.yaml/.yml)</string>
+    <string name="pick_clash_file">Pick .yaml / .yml file</string>
+    <string name="import_success">Imported %1$d profile(s) from %2$s</string>
+    <string name="close">Close</string>
+
+    <!-- Errors -->
+    <string name="error_host_required">Host is required</string>
+    <string name="error_port_invalid">Port must be between 1 and 65535</string>
+    <string name="error_dns_required">DNS server is required</string>
+    <string name="error_url_required">URL is required</string>
+    <string name="error_url_invalid">URL must start with http:// or https://</string>
+    <string name="vpn_permission_denied">VPN permission denied</string>
+</resources>

@@ -1,0 +1,3 @@
+-keep class com.gyj99.socket5android.model.** { *; }
+-keepattributes Signature
+-keepattributes *Annotation*
