@@ -1,0 +1,155 @@
+name: Build & Release APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*.*.*'
+  pull_request:
+    branches:
+      - main
+      - master
+
+jobs:
+  # ─────────────────────────────────────────────────
+  # Job 1: Build (runs on every push / PR)
+  # ─────────────────────────────────────────────────
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      # Download Gradle Wrapper jar if not present (repo only tracks the script)
+      - name: Validate / bootstrap Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v3
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      # ── Debug build (always) ──────────────────────
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Upload Debug APK as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apk-${{ github.sha }}
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+
+  # ─────────────────────────────────────────────────
+  # Job 2: Release (only on v*.*.* tags)
+  # ─────────────────────────────────────────────────
+  release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    permissions:
+      contents: write   # needed to create releases and upload assets
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history for changelog
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      # ── Signing setup (optional) ──────────────────
+      # If KEYSTORE_BASE64 secret is configured, sign the release APK.
+      # Otherwise fall back to debug signing (for testing only).
+      - name: Decode keystore
+        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        run: |
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > release.jks
+          echo "storeFile=$(pwd)/release.jks"     >> keystore.properties
+          echo "storePassword=${{ secrets.KEYSTORE_PASSWORD }}" >> keystore.properties
+          echo "keyAlias=${{ secrets.KEY_ALIAS }}" >> keystore.properties
+          echo "keyPassword=${{ secrets.KEY_PASSWORD }}"   >> keystore.properties
+
+      # ── Release build ─────────────────────────────
+      - name: Build Release APK
+        run: ./gradlew assembleRelease --no-daemon
+
+      # ── Rename APK with version tag ───────────────
+      - name: Get tag name
+        id: tag
+        run: echo "TAG=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+
+      - name: Rename APK
+        run: |
+          mkdir -p dist
+          APK=$(find app/build/outputs/apk/release -name "*.apk" | head -1)
+          cp "$APK" "dist/Socket5Android-${{ steps.tag.outputs.TAG }}.apk"
+
+      # ── Generate changelog from git log ──────────
+      - name: Generate changelog
+        id: changelog
+        run: |
+          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+          if [ -n "$PREV_TAG" ]; then
+            LOG=$(git log --pretty=format:"- %s" "${PREV_TAG}..HEAD")
+          else
+            LOG=$(git log --pretty=format:"- %s")
+          fi
+          # Write multi-line to GITHUB_OUTPUT safely
+          {
+            echo "CHANGELOG<<EOF"
+            echo "$LOG"
+            echo "EOF"
+          } >> $GITHUB_OUTPUT
+
+      # ── Create GitHub Release ─────────────────────
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.TAG }}
+          name: "Release ${{ steps.tag.outputs.TAG }}"
+          body: |
+            ## Socket5 Android ${{ steps.tag.outputs.TAG }}
+
+            ### 变更内容 / What's Changed
+            ${{ steps.changelog.outputs.CHANGELOG }}
+
+            ---
+
+            ### 安装说明 / Installation
+            1. 下载下方 APK 文件 / Download the APK below
+            2. 在 Android 设备上允许"安装未知来源应用" / Enable "Install unknown apps" on your device
+            3. 安装并授予 VPN 权限 / Install and grant VPN permission
+
+            > **注意 / Note**: 首次启动时系统会弹出 VPN 权限请求，请点击允许。
+            > The system will prompt for VPN permission on first launch — please allow it.
+          files: dist/Socket5Android-${{ steps.tag.outputs.TAG }}.apk
+          draft: false
+          prerelease: ${{ contains(steps.tag.outputs.TAG, '-') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
