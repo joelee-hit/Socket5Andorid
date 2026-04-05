@@ -8,43 +8,34 @@ on:
     branches: [ main, master ]
 
 jobs:
-  # ---------------------------------------------------------------
-  # Build + Release
-  # Runs on: push to main/master  OR  push of a v*.*.* tag
-  # (PRs only build debug, skip release)
-  # ---------------------------------------------------------------
   build-and-release:
     name: Build & Release APK
     runs-on: ubuntu-latest
-
     permissions:
       contents: write
 
     steps:
-      # 1. Source
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # 2. Java
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
 
-      # 3. Gradle (installs Gradle 8.4 directly — no wrapper jar needed)
+      # Installs Gradle 8.4 directly — no gradle-wrapper.jar needed
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.4'
 
-      # 4. Android SDK
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      # 5. Build type
+      # ── Determine build type ─────────────────────
       - name: Determine build type
         id: build_type
         run: |
@@ -54,18 +45,27 @@ jobs:
             echo "type=release" >> $GITHUB_OUTPUT
           fi
 
-      # 6. Optional signing (only when KEYSTORE_BASE64 secret exists)
+      # ── Signing (Release only) ───────────────────
+      # secrets context is unavailable in if: — read it via env: instead
       - name: Decode keystore
-        if: steps.build_type.outputs.type == 'release' && secrets.KEYSTORE_BASE64 != ''
+        if: steps.build_type.outputs.type == 'release'
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASS:   ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS:    ${{ secrets.KEY_ALIAS }}
+          KEY_PASS:     ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > release.jks
-          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
-            "$(pwd)/release.jks" \
-            "${{ secrets.KEYSTORE_PASSWORD }}" \
-            "${{ secrets.KEY_ALIAS }}" \
-            "${{ secrets.KEY_PASSWORD }}" > keystore.properties
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "Keystore secret found — setting up signed release build"
+            echo "$KEYSTORE_B64" | base64 --decode > release.jks
+            printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$(pwd)/release.jks" "$STORE_PASS" "$KEY_ALIAS" "$KEY_PASS" \
+              > keystore.properties
+          else
+            echo "No KEYSTORE_BASE64 secret — APK will be debug-signed (safe for testing)"
+          fi
 
-      # 7a. Build Debug (PRs)
+      # ── Debug build (PRs) ────────────────────────
       - name: Build Debug APK
         if: steps.build_type.outputs.type == 'debug'
         run: gradle assembleDebug --no-daemon
@@ -78,12 +78,12 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 7
 
-      # 7b. Build Release (main / tag pushes)
+      # ── Release build (main / tags) ──────────────
       - name: Build Release APK
         if: steps.build_type.outputs.type == 'release'
         run: gradle assembleRelease --no-daemon
 
-      # 8. Resolve version tag
+      # ── Resolve version tag ──────────────────────
       - name: Resolve version tag
         if: steps.build_type.outputs.type == 'release'
         id: ver
@@ -97,7 +97,7 @@ jobs:
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           echo "Resolved tag: $TAG"
 
-      # 9. Stage APK
+      # ── Stage APK ────────────────────────────────
       - name: Stage APK
         if: steps.build_type.outputs.type == 'release'
         run: |
@@ -105,9 +105,9 @@ jobs:
           APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
           cp "$APK" "dist/Socket5Android-${{ steps.ver.outputs.tag }}.apk"
 
-      # 10. Create Git tag (branch push only)
+      # ── Create Git tag (branch push only) ────────
       - name: Create Git tag
-        if: steps.build_type.outputs.type == 'release' && !startsWith(github.ref, 'refs/tags/')
+        if: "steps.build_type.outputs.type == 'release' && !startsWith(github.ref, 'refs/tags/')"
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -115,7 +115,7 @@ jobs:
           git tag -a "${{ steps.ver.outputs.tag }}" -m "Release ${{ steps.ver.outputs.tag }}"
           git push origin "${{ steps.ver.outputs.tag }}"
 
-      # 11. Changelog
+      # ── Changelog ────────────────────────────────
       - name: Generate changelog
         if: steps.build_type.outputs.type == 'release'
         id: changelog
@@ -128,7 +128,7 @@ jobs:
           fi
           { echo 'body<<EOF'; echo "$LOG"; echo 'EOF'; } >> $GITHUB_OUTPUT
 
-      # 12. Publish GitHub Release
+      # ── Publish GitHub Release ────────────────────
       - name: Create GitHub Release
         if: steps.build_type.outputs.type == 'release'
         uses: softprops/action-gh-release@v2
