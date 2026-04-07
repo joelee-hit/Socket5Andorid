@@ -60,18 +60,7 @@ object ImportManager {
             try {
                 val content = fetchUrl(url)
                 val result = ClashParser.parse(content)
-
-                if (result.profiles.isEmpty()) {
-                    val msg = if (result.skippedCount > 0) {
-                        "Subscription loaded but all ${result.skippedCount} proxies are unsupported types. " +
-                        "Only socks5, http, and https proxies are supported."
-                    } else {
-                        result.warnings.firstOrNull() ?: "No supported proxies found in subscription"
-                    }
-                    ImportResult.Error(msg)
-                } else {
-                    ImportResult.Success(result.profiles, result.skippedCount, result.warnings)
-                }
+                handleClashParseResult(result)
             } catch (e: Exception) {
                 Logger.e("ImportManager: Clash import failed", e)
                 ImportResult.Error("Failed to fetch/parse Clash subscription: ${e.message}")
@@ -87,21 +76,49 @@ object ImportManager {
                 val stream = context.contentResolver.openInputStream(uri)
                     ?: return@withContext ImportResult.Error("Cannot open file")
 
-                stream.use {
-                    val result = ClashParser.parse(it)
-                    if (result.profiles.isEmpty()) {
-                        ImportResult.Error(
-                            result.warnings.firstOrNull() ?: "No supported proxies found"
-                        )
-                    } else {
-                        ImportResult.Success(result.profiles, result.skippedCount, result.warnings)
-                    }
-                }
+                val result = stream.use { ClashParser.parse(it) }
+                handleClashParseResult(result)
             } catch (e: Exception) {
                 Logger.e("ImportManager: Clash file import failed", e)
                 ImportResult.Error("Failed to parse Clash config: ${e.message}")
             }
         }
+
+    private fun handleClashParseResult(result: ClashParser.ParseResult): ImportResult {
+        if (result.profiles.isNotEmpty()) {
+            return ImportResult.Success(result.profiles, result.skippedCount, result.warnings)
+        }
+
+        if (result.providerUrls.isNotEmpty()) {
+            // Fetch proxies from providers
+            val allProfiles = mutableListOf<ProxyConfig>()
+            var allSkippedCount = result.skippedCount
+            val allWarnings = result.warnings.toMutableList()
+
+            for (providerUrl in result.providerUrls) {
+                try {
+                    val providerContent = fetchUrl(providerUrl)
+                    val providerResult = ClashParser.parse(providerContent)
+                    allProfiles.addAll(providerResult.profiles)
+                    allSkippedCount += providerResult.skippedCount
+                    allWarnings.addAll(providerResult.warnings)
+                } catch (e: Exception) {
+                    allWarnings.add("Failed to fetch provider $providerUrl: ${e.message}")
+                }
+            }
+
+            if (allProfiles.isNotEmpty()) {
+                return ImportResult.Success(allProfiles, allSkippedCount, allWarnings)
+            }
+        }
+
+        val msg = if (result.skippedCount > 0) {
+            "Subscription loaded but all ${result.skippedCount} proxies are unsupported types. Only socks5, http, and https are supported."
+        } else {
+            result.warnings.firstOrNull() ?: "No supported proxies found"
+        }
+        return ImportResult.Error(msg)
+    }
 
     private fun fetchUrl(urlStr: String): String {
         val url = URL(urlStr)

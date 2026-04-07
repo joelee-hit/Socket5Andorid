@@ -41,7 +41,8 @@ object ClashParser {
     data class ParseResult(
         val profiles: List<ProxyConfig>,
         val skippedCount: Int,
-        val warnings: List<String>
+        val warnings: List<String>,
+        val providerUrls: List<String> = emptyList()
     )
 
     private val SUPPORTED_TYPES = setOf("socks5", "http", "https")
@@ -51,85 +52,95 @@ object ClashParser {
     fun parse(content: String): ParseResult {
         val profiles = mutableListOf<ProxyConfig>()
         val warnings = mutableListOf<String>()
+        val providerUrls = mutableListOf<String>()
         var skippedCount = 0
 
-        // Find the proxies: block
-        val proxiesList = extractProxiesBlock(content)
-        if (proxiesList == null) {
-            warnings.add("No 'proxies:' section found in Clash config.")
-            return ParseResult(emptyList(), 0, warnings)
+        // 1. Try to find proxies: block
+        val proxiesList = extractBlock(content, "proxies:")
+        if (proxiesList != null) {
+            val proxyBlocks = splitProxyBlocks(proxiesList)
+            Logger.d("ClashParser: found ${proxyBlocks.size} proxy entries")
+
+            for (block in proxyBlocks) {
+                val fields = parseMapping(block)
+                val type = fields["type"]?.lowercase() ?: continue
+
+                if (type !in SUPPORTED_TYPES) {
+                    skippedCount++
+                    Logger.d("ClashParser: skipping unsupported proxy type '$type'")
+                    continue
+                }
+
+                val server = fields["server"] ?: continue
+                val portStr = fields["port"] ?: continue
+                val port = portStr.toIntOrNull()
+                if (port == null || port !in 1..65535) {
+                    warnings.add("Invalid port '$portStr' for proxy '${fields["name"]}', skipping.")
+                    continue
+                }
+
+                val name = fields["name"] ?: "$type $server:$port"
+                val username = fields["username"] ?: fields["user"] ?: ""
+                val password = fields["password"] ?: fields["pass"] ?: ""
+                val udp = fields["udp"]?.lowercase() == "true"
+
+                val proxyType = when (type) {
+                    "socks5" -> ProxyType.SOCKS5
+                    "https" -> ProxyType.HTTPS
+                    else -> ProxyType.HTTP
+                }
+
+                val config = ProxyConfig(
+                    name = unquote(name),
+                    type = proxyType,
+                    host = unquote(server),
+                    port = port,
+                    username = unquote(username),
+                    password = unquote(password),
+                    udpEnabled = udp
+                )
+                profiles.add(config)
+            }
         }
 
-        // Split into individual proxy entries (each starts with "- ")
-        val proxyBlocks = splitProxyBlocks(proxiesList)
-        Logger.d("ClashParser: found ${proxyBlocks.size} proxy entries")
-
-        for (block in proxyBlocks) {
-            val fields = parseMapping(block)
-            val type = fields["type"]?.lowercase() ?: continue
-
-            if (type !in SUPPORTED_TYPES) {
-                skippedCount++
-                Logger.d("ClashParser: skipping unsupported proxy type '$type'")
-                continue
+        // 2. Try to find proxy-providers: block
+        val providersBlock = extractBlock(content, "proxy-providers:")
+        if (providersBlock != null) {
+            for (line in providersBlock.lines()) {
+                val trimmed = line.trim()
+                if (trimmed.startsWith("url:")) {
+                    val url = unquote(trimmed.substringAfter("url:").trim())
+                    if (url.startsWith("http")) {
+                        providerUrls.add(url)
+                        Logger.d("ClashParser: found provider URL $url")
+                    }
+                }
             }
-
-            val server = fields["server"] ?: continue
-            val portStr = fields["port"] ?: continue
-            val port = portStr.toIntOrNull()
-            if (port == null || port !in 1..65535) {
-                warnings.add("Invalid port '$portStr' for proxy '${fields["name"]}', skipping.")
-                continue
-            }
-
-            val name = fields["name"] ?: "$type $server:$port"
-            val username = fields["username"] ?: fields["user"] ?: ""
-            val password = fields["password"] ?: fields["pass"] ?: ""
-            val udp = fields["udp"]?.lowercase() == "true"
-
-            val proxyType = when (type) {
-                "socks5" -> ProxyType.SOCKS5
-                "https" -> ProxyType.HTTPS
-                else -> ProxyType.HTTP
-            }
-
-            val config = ProxyConfig(
-                name = unquote(name),
-                type = proxyType,
-                host = unquote(server),
-                port = port,
-                username = unquote(username),
-                password = unquote(password),
-                udpEnabled = udp
-            )
-            profiles.add(config)
-            Logger.d("ClashParser: imported $type proxy '${config.name}' at ${config.host}:${config.port}")
         }
 
-        if (profiles.isEmpty() && skippedCount > 0) {
-            warnings.add("All $skippedCount proxies in the subscription are unsupported types (ss/vmess/vless/trojan). Only socks5, http, and https are supported.")
+        if (profiles.isEmpty() && providerUrls.isEmpty()) {
+            warnings.add("No 'proxies:' or 'proxy-providers:' section found in Clash config.")
+        } else if (profiles.isEmpty() && skippedCount > 0) {
+            warnings.add("All $skippedCount proxies in the subscription are unsupported types. Only socks5, http, and https are supported.")
         }
 
-        return ParseResult(profiles, skippedCount, warnings)
+        return ParseResult(profiles, skippedCount, warnings, providerUrls)
     }
 
     /**
-     * Extracts the content of the `proxies:` top-level block.
-     * Returns the raw YAML lines as a string, or null if not found.
+     * Extracts the content of a top-level block like `proxies:` or `proxy-providers:`.
      */
-    private fun extractProxiesBlock(content: String): String? {
+    private fun extractBlock(content: String, blockName: String): String? {
         val lines = content.lines()
-        var inProxies = false
+        var inBlock = false
         val blockLines = StringBuilder()
 
         for (line in lines) {
-            if (!inProxies) {
-                // Look for `proxies:` at root level (no leading indent)
-                if (line.trimStart() == line && line.trimEnd().equals("proxies:", ignoreCase = true)) {
-                    inProxies = true
+            if (!inBlock) {
+                if (line.trimStart() == line && line.trimEnd().equals(blockName, ignoreCase = true)) {
+                    inBlock = true
                 }
             } else {
-                // End of block: a new root-level key (no leading whitespace, has colon)
                 if (line.isNotEmpty() && !line[0].isWhitespace() && line.contains(':') && !line.startsWith('-')) {
                     break
                 }
