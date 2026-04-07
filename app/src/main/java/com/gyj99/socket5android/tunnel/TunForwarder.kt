@@ -29,11 +29,11 @@ class TunForwarder(
     // Private/LAN IP ranges to bypass
     private val lanRanges = listOf(
         IpRange(byteArrayOf(10, 0, 0, 0), 8),
-        IpRange(byteArrayOf(172, 16, 0, 0), 12),
-        IpRange(byteArrayOf(192, 168, 0, 0), 16),
+        IpRange(byteArrayOf(172.toByte(), 16, 0, 0), 12),
+        IpRange(byteArrayOf(192.toByte(), 168.toByte(), 0, 0), 16),
         IpRange(byteArrayOf(127, 0, 0, 0), 8),
-        IpRange(byteArrayOf(169, 254, 0, 0), 16),
-        IpRange(byteArrayOf(224, 0, 0, 0), 4),       // multicast
+        IpRange(byteArrayOf(169.toByte(), 254.toByte(), 0, 0), 16),
+        IpRange(byteArrayOf(224.toByte(), 0, 0, 0), 4),       // multicast
         IpRange(byteArrayOf(255.toByte(), 255.toByte(), 255.toByte(), 255.toByte()), 32) // broadcast
     )
 
