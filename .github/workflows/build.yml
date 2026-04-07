@@ -15,41 +15,35 @@ jobs:
       contents: write
 
     steps:
-      # ── 1. Source ──────────────────────────────────────────────────
-      - name: Checkout
-        uses: actions/checkout@v4
+      # 1. Checkout
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # ── 2. Java ────────────────────────────────────────────────────
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      # 2. JDK 17
+      - uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
 
-      # ── 3. Gradle (direct download, no cache action) ───────────────
+      # 3. Gradle 8.4 — direct download, bypasses the broken cache action
       - name: Install Gradle 8.4
         run: |
-          wget -q "https://services.gradle.org/distributions/gradle-8.4-bin.zip" \
-               -O /tmp/gradle-8.4-bin.zip
-          sudo unzip -q /tmp/gradle-8.4-bin.zip -d /usr/local
+          wget -q https://services.gradle.org/distributions/gradle-8.4-bin.zip \
+               -O /tmp/gradle.zip
+          sudo unzip -q /tmp/gradle.zip -d /usr/local
           echo "/usr/local/gradle-8.4/bin" >> $GITHUB_PATH
-          /usr/local/gradle-8.4/bin/gradle --version
 
-      # ── 4. Android SDK ─────────────────────────────────────────────
-      # Ubuntu runners ship with the Android command-line tools at
-      # $ANDROID_SDK_ROOT; we just need to install the right platform.
-      - name: Set up Android SDK
-        run: |
-          echo "y" | $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0"
+      # 4. Android SDK (uses the action which handles sdkmanager paths correctly)
+      - uses: android-actions/setup-android@v3
 
-      # ── 5. Determine build type ────────────────────────────────────
-      - name: Determine build type
-        id: build_type
+      # 5. Tell Gradle where the SDK is (avoids "SDK location not found" error)
+      - name: Create local.properties
+        run: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+
+      # 6. Build type: debug for PRs, release for branch/tag pushes
+      - name: Set build type
+        id: bt
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             echo "type=debug" >> $GITHUB_OUTPUT
@@ -57,9 +51,9 @@ jobs:
             echo "type=release" >> $GITHUB_OUTPUT
           fi
 
-      # ── 6. Signing (Release only, optional) ───────────────────────
+      # 7. Optional keystore for release signing
       - name: Decode keystore
-        if: steps.build_type.outputs.type == 'release'
+        if: steps.bt.outputs.type == 'release'
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASS:   ${{ secrets.KEYSTORE_PASSWORD }}
@@ -67,36 +61,35 @@ jobs:
           KEY_PASS:     ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "Keystore found — using release signing"
             echo "$KEYSTORE_B64" | base64 --decode > release.jks
             printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
               "$(pwd)/release.jks" "$STORE_PASS" "$KEY_ALIAS" "$KEY_PASS" \
               > keystore.properties
+            echo "Signed release build configured"
           else
-            echo "No keystore — APK will be debug-signed"
+            echo "No keystore — APK will use debug signing"
           fi
 
-      # ── 7a. Debug build (PRs only) ─────────────────────────────────
+      # 8a. Debug build (PRs)
       - name: Build Debug APK
-        if: steps.build_type.outputs.type == 'debug'
+        if: steps.bt.outputs.type == 'debug'
         run: gradle assembleDebug --no-daemon
 
-      - name: Upload Debug APK
-        if: steps.build_type.outputs.type == 'debug'
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
+        if: steps.bt.outputs.type == 'debug'
         with:
           name: debug-apk-${{ github.sha }}
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 7
 
-      # ── 7b. Release build ──────────────────────────────────────────
+      # 8b. Release build
       - name: Build Release APK
-        if: steps.build_type.outputs.type == 'release'
+        if: steps.bt.outputs.type == 'release'
         run: gradle assembleRelease --no-daemon
 
-      # ── 8. Version tag ─────────────────────────────────────────────
-      - name: Resolve version tag
-        if: steps.build_type.outputs.type == 'release'
+      # 9. Resolve version tag
+      - name: Resolve tag
+        if: steps.bt.outputs.type == 'release'
         id: ver
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
@@ -106,19 +99,20 @@ jobs:
             TAG="v${VER}"
           fi
           echo "tag=$TAG" >> $GITHUB_OUTPUT
-          echo "Version tag: $TAG"
+          echo "Tag: $TAG"
 
-      # ── 9. Stage APK ───────────────────────────────────────────────
+      # 10. Copy APK to dist/
       - name: Stage APK
-        if: steps.build_type.outputs.type == 'release'
+        if: steps.bt.outputs.type == 'release'
         run: |
           mkdir -p dist
           APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          echo "Found APK: $APK"
           cp "$APK" "dist/Socket5Android-${{ steps.ver.outputs.tag }}.apk"
 
-      # ── 10. Git tag (branch push only, not tag push) ───────────────
+      # 11. Create Git tag (branch push only)
       - name: Create Git tag
-        if: "steps.build_type.outputs.type == 'release' && !startsWith(github.ref, 'refs/tags/')"
+        if: "steps.bt.outputs.type == 'release' && !startsWith(github.ref, 'refs/tags/')"
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -126,31 +120,34 @@ jobs:
           git tag -a "${{ steps.ver.outputs.tag }}" -m "Release ${{ steps.ver.outputs.tag }}"
           git push origin "${{ steps.ver.outputs.tag }}"
 
-      # ── 11. Changelog ──────────────────────────────────────────────
-      - name: Generate changelog
-        if: steps.build_type.outputs.type == 'release'
-        id: changelog
+      # 12. Changelog
+      - name: Changelog
+        if: steps.bt.outputs.type == 'release'
+        id: log
         run: |
           PREV=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo '')
-          if [ -n "$PREV" ]; then
-            LOG=$(git log --pretty=format:'- %s' "${PREV}..HEAD")
-          else
-            LOG=$(git log --pretty=format:'- %s')
-          fi
+          [ -n "$PREV" ] \
+            && LOG=$(git log --pretty=format:'- %s' "${PREV}..HEAD") \
+            || LOG=$(git log --pretty=format:'- %s')
           { echo 'body<<EOF'; echo "$LOG"; echo 'EOF'; } >> $GITHUB_OUTPUT
 
-      # ── 12. GitHub Release ─────────────────────────────────────────
-      - name: Create GitHub Release
-        if: steps.build_type.outputs.type == 'release'
+      # 13. Publish GitHub Release
+      - name: Create Release
+        if: steps.bt.outputs.type == 'release'
         uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: "Release ${{ steps.ver.outputs.tag }}"
+          tag_name:   ${{ steps.ver.outputs.tag }}
+          name:       "Release ${{ steps.ver.outputs.tag }}"
+          draft:      false
+          prerelease: ${{ contains(steps.ver.outputs.tag, '-') }}
+          files:      dist/Socket5Android-${{ steps.ver.outputs.tag }}.apk
           body: |
             ## Socket5 Android ${{ steps.ver.outputs.tag }}
 
-            ### 变更内容 / What's Changed
-            ${{ steps.changelog.outputs.body }}
+            ### 变更内容
+            ${{ steps.log.outputs.body }}
 
             ---
 
@@ -158,8 +155,3 @@ jobs:
             1. 下载下方 APK 文件
             2. 设备开启「安装未知来源」
             3. 安装并授予 VPN 权限（首次启动时会弹出）
-          files: dist/Socket5Android-${{ steps.ver.outputs.tag }}.apk
-          draft: false
-          prerelease: ${{ contains(steps.ver.outputs.tag, '-') }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
