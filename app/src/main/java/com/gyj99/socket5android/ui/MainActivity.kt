@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.gyj99.socket5android.R
@@ -163,35 +164,35 @@ class MainActivity : AppCompatActivity() {
                 binding.btnConnect.isEnabled = true
                 binding.statusIndicator.setImageResource(R.drawable.ic_status_connected)
                 binding.tvStatus.text = getString(R.string.status_connected)
-                binding.tvStatus.setTextColor(getColor(R.color.status_connected))
+                binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.status_connected))
             }
             VpnStatus.CONNECTING -> {
                 binding.btnConnect.text = getString(R.string.connecting)
                 binding.btnConnect.isEnabled = false
                 binding.statusIndicator.setImageResource(R.drawable.ic_status_connecting)
                 binding.tvStatus.text = getString(R.string.status_connecting)
-                binding.tvStatus.setTextColor(getColor(R.color.status_connecting))
+                binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.status_connecting))
             }
             VpnStatus.DISCONNECTING -> {
                 binding.btnConnect.text = getString(R.string.disconnecting)
                 binding.btnConnect.isEnabled = false
                 binding.statusIndicator.setImageResource(R.drawable.ic_status_connecting)
                 binding.tvStatus.text = getString(R.string.status_disconnecting)
-                binding.tvStatus.setTextColor(getColor(R.color.status_connecting))
+                binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.status_connecting))
             }
             VpnStatus.ERROR -> {
                 binding.btnConnect.text = getString(R.string.connect)
                 binding.btnConnect.isEnabled = true
                 binding.statusIndicator.setImageResource(R.drawable.ic_status_error)
                 binding.tvStatus.text = getString(R.string.status_error)
-                binding.tvStatus.setTextColor(getColor(R.color.status_error))
+                binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.status_error))
             }
             VpnStatus.DISCONNECTED -> {
                 binding.btnConnect.text = getString(R.string.connect)
                 binding.btnConnect.isEnabled = true
                 binding.statusIndicator.setImageResource(R.drawable.ic_status_disconnected)
                 binding.tvStatus.text = getString(R.string.status_disconnected)
-                binding.tvStatus.setTextColor(getColor(R.color.status_disconnected))
+                binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.status_disconnected))
             }
         }
     }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.VpnService
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import com.gyj99.socket5android.model.ProxyConfig
@@ -64,7 +65,7 @@ object VpnManager {
             action = ProxyVpnService.ACTION_START
             putExtra(ProxyVpnService.EXTRA_PROFILE_ID, config.id)
         }
-        context.startService(intent)
+        ContextCompat.startForegroundService(context, intent)
         Logger.i("VpnManager: start VPN with ${config.name}")
     }
 

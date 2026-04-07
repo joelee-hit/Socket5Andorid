@@ -12,6 +12,7 @@
     <color name="colorError">#B00020</color>
     <color name="colorOnBackground">#000000</color>
     <color name="colorOnSurface">#000000</color>
+    <color name="colorOnSurfaceVariant">#757575</color>
 
     <!-- Status colors -->
     <color name="status_connected">#2E7D32</color>

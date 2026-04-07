@@ -135,7 +135,12 @@ class ProxyVpnService : VpnService() {
         tunInterface = null
 
         broadcastStatus(VpnStatus.DISCONNECTED)
-        stopForeground(true)
+        @Suppress("DEPRECATION")
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            stopForeground(true)
+        }
         stopSelf()
     }
 
