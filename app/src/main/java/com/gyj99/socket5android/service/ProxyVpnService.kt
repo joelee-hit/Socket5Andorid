@@ -6,10 +6,12 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import com.gyj99.socket5android.R
 import com.gyj99.socket5android.model.ProxyConfig
 import com.gyj99.socket5android.model.VpnStatus
@@ -84,7 +86,14 @@ class ProxyVpnService : VpnService() {
 
     private fun startVpn(config: ProxyConfig) {
         broadcastStatus(VpnStatus.CONNECTING)
-        startForeground(NOTIFICATION_ID, buildNotification(VpnStatus.CONNECTING, config))
+        // Android 14+ requires foreground service type to be passed to startForeground()
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            buildNotification(VpnStatus.CONNECTING, config),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        )
 
         try {
             val prefs = PreferenceManager.getInstance(this)

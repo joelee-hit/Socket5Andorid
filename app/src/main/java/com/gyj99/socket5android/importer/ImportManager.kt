@@ -120,26 +120,39 @@ object ImportManager {
         return ImportResult.Error(msg)
     }
 
-    private fun fetchUrl(urlStr: String): String {
-        val url = URL(urlStr)
-        val conn = url.openConnection() as HttpURLConnection
-        conn.apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            setRequestProperty("User-Agent", "ClashForAndroid/2.0")
-            setRequestProperty("Accept", "text/yaml, application/yaml, */*")
-        }
-
-        try {
-            val code = conn.responseCode
-            if (code != HttpURLConnection.HTTP_OK) {
-                throw Exception("HTTP $code: ${conn.responseMessage}")
+    private fun fetchUrl(urlStr: String, maxRedirects: Int = 5): String {
+        var currentUrl = urlStr
+        repeat(maxRedirects) {
+            val url = URL(currentUrl)
+            val conn = url.openConnection() as HttpURLConnection
+            conn.apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false   // handle manually for cross-protocol
+                connectTimeout = 20_000
+                readTimeout    = 30_000
+                setRequestProperty("User-Agent", "ClashForAndroid/2.5.12")
+                setRequestProperty("Accept", "text/yaml,application/yaml,*/*")
             }
-            return conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
-        } finally {
-            conn.disconnect()
+            try {
+                val code = conn.responseCode
+                when (code) {
+                    HttpURLConnection.HTTP_OK -> {
+                        return conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                    }
+                    HttpURLConnection.HTTP_MOVED_PERM,
+                    HttpURLConnection.HTTP_MOVED_TEMP,
+                    307, 308 -> {
+                        currentUrl = conn.getHeaderField("Location")
+                            ?: throw Exception("Redirect with no Location header")
+                        Logger.d("ImportManager: redirect → $currentUrl")
+                    }
+                    else -> throw Exception("HTTP $code: ${conn.responseMessage}")
+                }
+            } finally {
+                conn.disconnect()
+            }
         }
+        throw Exception("Too many redirects from $urlStr")
     }
 
     private fun getFileName(context: Context, uri: Uri): String? {

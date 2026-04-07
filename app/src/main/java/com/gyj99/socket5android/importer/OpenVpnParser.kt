@@ -4,19 +4,24 @@ import com.gyj99.socket5android.model.ProxyConfig
 import com.gyj99.socket5android.model.ProxyType
 import com.gyj99.socket5android.utils.Logger
 import java.io.InputStream
+import java.net.URI
 
 /**
  * Parses .ovpn (OpenVPN configuration) files to extract proxy settings.
  *
- * Supported directives:
- *   http-proxy <host> <port> [auth-file] [auth-method]
- *   http-proxy-option CUSTOM-HEADER Proxy-Authorization <value>
- *   socks-proxy <host> <port> [retry]
- *   remote <host> <port> [proto]    → used as fallback if no proxy directive found
- *   auth-user-pass                  → indicates credentials are needed
+ * This app supports SOCKS5 / HTTP / HTTPS proxy protocols only.
+ * An .ovpn file is an OpenVPN connection profile — it does NOT contain
+ * proxy settings unless the VPN server itself was configured with an
+ * http-proxy or socks-proxy directive.
  *
- * When proxy directives are absent, the `remote` directive is imported
- * as a SOCKS5 placeholder so the user can reconfigure manually.
+ * Supported directives (in order of preference):
+ *   http-proxy  <host> <port>  → imports as HTTP proxy
+ *   socks-proxy <host> <port>  → imports as SOCKS5 proxy
+ *   remote      <host> <port>  → only used if one of the above is NOT present
+ *
+ * If neither http-proxy nor socks-proxy is found:
+ *   - The file is a standard OpenVPN VPN profile, not a proxy config.
+ *   - Returns an empty list with a descriptive warning.
  */
 object OpenVpnParser {
 
@@ -34,31 +39,16 @@ object OpenVpnParser {
         val profiles = mutableListOf<ProxyConfig>()
         val warnings = mutableListOf<String>()
 
-        var remoteHost: String? = null
-        var remotePort: Int = 1194
-        var requiresAuth = false
-        var proxyFound = false
-
-        // Inline username/password storage (<auth-user-pass> block)
         var inAuthBlock = false
         var inlineUser = ""
         var inlinePass = ""
 
         for (rawLine in lines) {
             val line = rawLine.trim()
-
-            // Skip comments and empty lines
             if (line.isEmpty() || line.startsWith('#') || line.startsWith(';')) continue
 
-            // Handle block directives
-            if (line.equals("</auth-user-pass>", ignoreCase = true)) {
-                inAuthBlock = false
-                continue
-            }
-            if (line.equals("<auth-user-pass>", ignoreCase = true)) {
-                inAuthBlock = true
-                continue
-            }
+            if (line.equals("</auth-user-pass>", ignoreCase = true)) { inAuthBlock = false; continue }
+            if (line.equals("<auth-user-pass>", ignoreCase = true)) { inAuthBlock = true; continue }
             if (inAuthBlock) {
                 if (inlineUser.isEmpty()) inlineUser = line
                 else if (inlinePass.isEmpty()) inlinePass = line
@@ -69,89 +59,88 @@ object OpenVpnParser {
             val directive = tokens[0].lowercase()
 
             when (directive) {
-                "remote" -> {
-                    if (tokens.size >= 2) {
-                        remoteHost = tokens[1]
-                        remotePort = tokens.getOrNull(2)?.toIntOrNull() ?: 1194
-                    }
-                }
-
-                "auth-user-pass" -> {
-                    requiresAuth = true
-                    // auth-user-pass <file> or just auth-user-pass
-                }
-
                 "http-proxy" -> {
-                    // http-proxy <host> <port> [stdin|auto|<file>] [basic|ntlm]
                     if (tokens.size >= 3) {
                         val host = tokens[1]
                         val port = tokens[2].toIntOrNull() ?: continue
-
-                        // Try to detect auth method from directive
                         val authMethod = tokens.getOrNull(4)?.lowercase()
                         val hasAuth = authMethod == "basic" || authMethod == "ntlm"
-
-                        val config = ProxyConfig(
+                        profiles.add(ProxyConfig(
                             name = "OpenVPN HTTP Proxy ($sourceName)",
                             type = ProxyType.HTTP,
                             host = host,
                             port = port,
                             username = if (hasAuth) inlineUser else "",
                             password = if (hasAuth) inlinePass else ""
-                        )
-                        profiles.add(config)
-                        proxyFound = true
+                        ))
                         Logger.d("OpenVpnParser: found http-proxy $host:$port")
-                    } else {
-                        warnings.add("Incomplete http-proxy directive: $line")
                     }
                 }
-
                 "socks-proxy" -> {
-                    // socks-proxy <host> <port> [retry]
                     if (tokens.size >= 3) {
                         val host = tokens[1]
                         val port = tokens[2].toIntOrNull() ?: continue
-
-                        val config = ProxyConfig(
+                        profiles.add(ProxyConfig(
                             name = "OpenVPN SOCKS5 Proxy ($sourceName)",
                             type = ProxyType.SOCKS5,
                             host = host,
                             port = port
-                        )
-                        profiles.add(config)
-                        proxyFound = true
+                        ))
                         Logger.d("OpenVpnParser: found socks-proxy $host:$port")
-                    } else {
-                        warnings.add("Incomplete socks-proxy directive: $line")
                     }
                 }
             }
         }
 
-        // Fallback: import the VPN remote server as a SOCKS5 profile so the user
-        // can verify/edit it. Many setups use the same host for both VPN and proxy.
-        if (!proxyFound && remoteHost != null) {
-            val config = ProxyConfig(
-                name = "OpenVPN Remote ($sourceName)",
-                type = ProxyType.SOCKS5,
-                host = remoteHost!!,
-                port = remotePort,
-                username = inlineUser,
-                password = inlinePass
-            )
-            profiles.add(config)
-            warnings.add(
-                "No http-proxy/socks-proxy directive found. Imported VPN remote host as SOCKS5 — " +
-                "please verify the proxy type and port."
-            )
-            Logger.d("OpenVpnParser: fallback remote $remoteHost:$remotePort")
-        }
-
         if (profiles.isEmpty()) {
-            warnings.add("No proxy configuration found in the OpenVPN file.")
+            warnings.add(
+                "This .ovpn file is a standard OpenVPN VPN profile. " +
+                "It does not contain SOCKS5 or HTTP proxy settings.\n\n" +
+                "Please add your proxy manually using the + button, " +
+                "or paste a proxy URI (socks5://... or http://...) in the Paste URI field."
+            )
         }
 
         return ParseResult(profiles, warnings)
+    }
+
+    /**
+     * Parse a proxy URI string into a ProxyConfig.
+     * Supported formats:
+     *   socks5://[user:pass@]host:port
+     *   http://[user:pass@]host:port
+     *   https://[user:pass@]host:port
+     */
+    fun parseProxyUri(uriStr: String): ProxyConfig? {
+        return try {
+            val uri = URI(uriStr.trim())
+            val scheme = uri.scheme?.lowercase() ?: return null
+            val proxyType = when (scheme) {
+                "socks5", "socks" -> ProxyType.SOCKS5
+                "http" -> ProxyType.HTTP
+                "https" -> ProxyType.HTTPS
+                else -> return null
+            }
+            val host = uri.host ?: return null
+            val port = if (uri.port > 0) uri.port else when (scheme) {
+                "https" -> 443; "http" -> 80; else -> 1080
+            }
+            val userInfo = uri.userInfo ?: ""
+            val colonIdx = userInfo.indexOf(':')
+            val user = if (colonIdx >= 0) userInfo.substring(0, colonIdx) else userInfo
+            val pass = if (colonIdx >= 0) userInfo.substring(colonIdx + 1) else ""
+
+            ProxyConfig(
+                name = "${proxyType.displayName} $host:$port",
+                type = proxyType,
+                host = host,
+                port = port,
+                username = user,
+                password = pass
+            )
+        } catch (e: Exception) {
+            Logger.w("OpenVpnParser.parseProxyUri: failed to parse '$uriStr'", e)
+            null
+        }
     }
 }

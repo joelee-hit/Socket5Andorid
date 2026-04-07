@@ -65,6 +65,12 @@
     <string name="import_success">Imported %1$d profile(s) from %2$s</string>
     <string name="close">Close</string>
 
+    <!-- Proxy URI paste -->
+    <string name="paste_proxy_uri">Paste URI (socks5:// or http://…)</string>
+    <string name="parse_uri">Auto-fill from URI</string>
+    <string name="uri_parsed">URI parsed — please verify and save</string>
+    <string name="uri_invalid">Invalid URI format. Expected: socks5://user:pass@host:port</string>
+
     <!-- Errors -->
     <string name="error_host_required">Host is required</string>
     <string name="error_port_invalid">Port must be between 1 and 65535</string>

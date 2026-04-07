@@ -4,6 +4,7 @@ import com.gyj99.socket5android.model.ProxyConfig
 import com.gyj99.socket5android.model.ProxyType
 import com.gyj99.socket5android.utils.Logger
 import java.io.InputStream
+import android.util.Base64
 
 /**
  * Parses Clash configuration files / subscription content (YAML).
@@ -49,14 +50,35 @@ object ClashParser {
 
     fun parse(stream: InputStream): ParseResult = parse(stream.bufferedReader(Charsets.UTF_8).readText())
 
+    /**
+     * Attempt Base64 decoding: some subscription providers encode the entire
+     * YAML body in Base64 (V2RayN/Clash compatibility mode).
+     */
+    private fun decodeIfBase64(raw: String): String {
+        val trimmed = raw.trim()
+        // If it looks like YAML (has ':' lines) — use as-is
+        if (trimmed.contains("proxies:") || trimmed.startsWith("---") || trimmed.contains(":\n")) {
+            return trimmed
+        }
+        return try {
+            val decoded = Base64.decode(trimmed, Base64.DEFAULT)
+            val text = String(decoded, Charsets.UTF_8)
+            if (text.contains("proxies:") || text.contains("type:")) {
+                Logger.d("ClashParser: decoded Base64 content")
+                text
+            } else trimmed
+        } catch (_: Exception) { trimmed }
+    }
+
     fun parse(content: String): ParseResult {
+        val yaml = decodeIfBase64(content)
         val profiles = mutableListOf<ProxyConfig>()
         val warnings = mutableListOf<String>()
         val providerUrls = mutableListOf<String>()
         var skippedCount = 0
 
         // 1. Try to find proxies: block
-        val proxiesList = extractBlock(content, "proxies:")
+        val proxiesList = extractBlock(yaml, "proxies:")
         if (proxiesList != null) {
             val proxyBlocks = splitProxyBlocks(proxiesList)
             Logger.d("ClashParser: found ${proxyBlocks.size} proxy entries")
@@ -104,7 +126,7 @@ object ClashParser {
         }
 
         // 2. Try to find proxy-providers: block
-        val providersBlock = extractBlock(content, "proxy-providers:")
+        val providersBlock = extractBlock(yaml, "proxy-providers:")
         if (providersBlock != null) {
             for (line in providersBlock.lines()) {
                 val trimmed = line.trim()
