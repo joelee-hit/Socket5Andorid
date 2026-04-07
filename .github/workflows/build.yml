@@ -34,14 +34,19 @@ jobs:
           sudo unzip -q /tmp/gradle.zip -d /usr/local
           echo "/usr/local/gradle-8.4/bin" >> $GITHUB_PATH
 
-      # 4. Android SDK (uses the action which handles sdkmanager paths correctly)
-      - uses: android-actions/setup-android@v3
+      # 4. Android SDK — use pre-installed SDK on ubuntu-latest
+      #    ($ANDROID_HOME is already set; we just need to accept licenses
+      #    and install the required SDK components)
+      - name: Set up Android SDK components
+        run: |
+          yes | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
+          ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "platform-tools"
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
 
-      # 5. Tell Gradle where the SDK is (avoids "SDK location not found" error)
-      - name: Create local.properties
-        run: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
-
-      # 6. Build type: debug for PRs, release for branch/tag pushes
+      # 5. Build type: debug for PRs, release for branch/tag pushes
       - name: Set build type
         id: bt
         run: |
@@ -51,7 +56,7 @@ jobs:
             echo "type=release" >> $GITHUB_OUTPUT
           fi
 
-      # 7. Optional keystore for release signing
+      # 6. Optional keystore for release signing
       - name: Decode keystore
         if: steps.bt.outputs.type == 'release'
         env:
@@ -70,7 +75,7 @@ jobs:
             echo "No keystore — APK will use debug signing"
           fi
 
-      # 8a. Debug build (PRs)
+      # 7a. Debug build (PRs)
       - name: Build Debug APK
         if: steps.bt.outputs.type == 'debug'
         run: gradle assembleDebug --no-daemon
@@ -82,12 +87,12 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 7
 
-      # 8b. Release build
+      # 7b. Release build
       - name: Build Release APK
         if: steps.bt.outputs.type == 'release'
         run: gradle assembleRelease --no-daemon
 
-      # 9. Resolve version tag
+      # 8. Resolve version tag
       - name: Resolve tag
         if: steps.bt.outputs.type == 'release'
         id: ver
@@ -101,7 +106,7 @@ jobs:
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           echo "Tag: $TAG"
 
-      # 10. Copy APK to dist/
+      # 9. Copy APK to dist/
       - name: Stage APK
         if: steps.bt.outputs.type == 'release'
         run: |
@@ -110,7 +115,7 @@ jobs:
           echo "Found APK: $APK"
           cp "$APK" "dist/Socket5Android-${{ steps.ver.outputs.tag }}.apk"
 
-      # 11. Create Git tag (branch push only)
+      # 10. Create Git tag (branch push only — skips if already on a tag)
       - name: Create Git tag
         if: "steps.bt.outputs.type == 'release' && !startsWith(github.ref, 'refs/tags/')"
         run: |
@@ -120,7 +125,7 @@ jobs:
           git tag -a "${{ steps.ver.outputs.tag }}" -m "Release ${{ steps.ver.outputs.tag }}"
           git push origin "${{ steps.ver.outputs.tag }}"
 
-      # 12. Changelog
+      # 11. Changelog
       - name: Changelog
         if: steps.bt.outputs.type == 'release'
         id: log
@@ -131,7 +136,7 @@ jobs:
             || LOG=$(git log --pretty=format:'- %s')
           { echo 'body<<EOF'; echo "$LOG"; echo 'EOF'; } >> $GITHUB_OUTPUT
 
-      # 13. Publish GitHub Release
+      # 12. Publish GitHub Release
       - name: Create Release
         if: steps.bt.outputs.type == 'release'
         uses: softprops/action-gh-release@v2
