@@ -25,10 +25,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 19
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '19'
           distribution: 'temurin'
 
       - name: Set up Android SDK components
@@ -42,8 +42,20 @@ jobs:
             "platform-tools"
           echo "sdk.dir=${ANDROID_HOME}" > local.properties
 
+      - name: Setup Gradle Properties
+        run: |
+          echo "android.useAndroidX=true" > gradle.properties
+          echo "android.enableJetifier=true" >> gradle.properties
+          echo "systemProp.java.net.preferIPv4Stack=true" >> gradle.properties
+          echo "org.gradle.jvmargs=-Djava.net.preferIPv4Stack=true" >> gradle.properties
+
       - name: Make gradlew executable
         run: chmod +x gradlew
+
+      - name: Fix Adaptive Icons SDK version issue
+        run: |
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          mv app/src/main/res/mipmap-*dpi/*.xml app/src/main/res/mipmap-anydpi-v26/ 2>/dev/null || true
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon
