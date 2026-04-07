@@ -2,15 +2,15 @@ package com.gyj99.socket5android.utils
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import com.gyj99.socket5android.model.ProxyConfig
+import com.gyj99.socket5android.model.ProxyType
+import org.json.JSONArray
+import org.json.JSONObject
 
 class PreferenceManager(context: Context) {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val gson = Gson()
 
     companion object {
         private const val PREFS_NAME = "proxy_prefs"
@@ -29,17 +29,50 @@ class PreferenceManager(context: Context) {
     }
 
     fun saveProfiles(profiles: List<ProxyConfig>) {
-        prefs.edit().putString(KEY_PROFILES, gson.toJson(profiles)).apply()
+        val jsonArray = JSONArray()
+        for (p in profiles) {
+            val obj = JSONObject()
+            obj.put("id", p.id)
+            obj.put("name", p.name)
+            obj.put("type", p.type.name)
+            obj.put("host", p.host)
+            obj.put("port", p.port)
+            obj.put("username", p.username)
+            obj.put("password", p.password)
+            obj.put("udpEnabled", p.udpEnabled)
+            obj.put("dnsRemote", p.dnsRemote)
+            jsonArray.put(obj)
+        }
+        prefs.edit().putString(KEY_PROFILES, jsonArray.toString()).apply()
     }
 
     fun getProfiles(): MutableList<ProxyConfig> {
         val json = prefs.getString(KEY_PROFILES, null) ?: return mutableListOf()
-        val type = object : TypeToken<List<ProxyConfig>>() {}.type
-        return try {
-            gson.fromJson(json, type) ?: mutableListOf()
+        val list = mutableListOf<ProxyConfig>()
+        try {
+            val array = JSONArray(json)
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                val typeStr = obj.optString("type", ProxyType.SOCKS5.name)
+                val type = try { ProxyType.valueOf(typeStr) } catch (e: Exception) { ProxyType.SOCKS5 }
+                list.add(
+                    ProxyConfig(
+                        id = obj.optString("id", java.util.UUID.randomUUID().toString()),
+                        name = obj.optString("name", ""),
+                        type = type,
+                        host = obj.optString("host", ""),
+                        port = obj.optInt("port", 1080),
+                        username = obj.optString("username", ""),
+                        password = obj.optString("password", ""),
+                        udpEnabled = obj.optBoolean("udpEnabled", true),
+                        dnsRemote = obj.optBoolean("dnsRemote", true)
+                    )
+                )
+            }
         } catch (e: Exception) {
-            mutableListOf()
+            Logger.e("PreferenceManager: failed to parse profiles", e)
         }
+        return list
     }
 
     fun saveProfile(config: ProxyConfig) {
